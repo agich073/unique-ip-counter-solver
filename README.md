@@ -10,8 +10,9 @@ IPv4 addresses in /input/<id>.in (one per line, empty lines ignored) and
 writes the number of distinct addresses to /output/<id>.out. The file is
 scanned once, byte by byte: each address is folded into one 32-bit number as
 its digits stream past, and the numbers are counted in an open-addressing
-hash table over typed arrays, so no line is ever built as a string and
-nothing is sorted.
+hash table over typed arrays (2^21 slots, Fibonacci hashing, a separate
+occupancy array so 0.0.0.0 and 255.255.255.255 count like any other
+address), so no line is ever built as a string and nothing is sorted.
 
 ## Run it
 
