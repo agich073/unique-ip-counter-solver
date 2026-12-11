@@ -159,82 +159,65 @@ function countSlabRadix(buf: Buffer, dv: DataView, len: number): number {
   return distinct;
 }
 
-function countHash(buf: Buffer, dv: DataView, len: number): number {
-  const BITS = 20, SIZE = 1 << BITS, MASK = SIZE - 1, SHIFT = 32 - BITS;
-  const vals = new Uint32Array(SIZE);
-  let distinct = 0, hasZero = false, i = 0;
+function countSort(buf: Buffer, dv: DataView, len: number): number {
+  const vals = new Uint32Array((len >> 3) + 16);
+  const cntLo = new Uint32Array(65536);
+  const cntHi = new Uint32Array(65536);
+  let n = 0;
+  let i = 0;
   const fastLimit = len - 18;
 
+  let w=0,m=0,s=0;
   while (i <= fastLimit) {
     if (buf[i] < 48) { i++; continue; }
 
-    let w = dv.getUint32(i, true);
-    let m = (~w & 0x10101000) >>> 0;
-    let d = 3 - (Math.clz32((m & -m) >>> 0) >>> 3);
-    let s = (3 - d) << 3;
-    let x = (w & (0xffffff >>> s)) << s;
-    const o1 = (x & 0x0f) * 100 + ((x >>> 8) & 0x0f) * 10 + ((x >>> 16) & 0x0f);
-    i += d + 1;
+    w = dv.getUint32(i, true);
+    m = (~w & 0x10101000) >>> 0;
+    s = Math.clz32((m & -m) >>> 0) & 24;
+    const o1 = (Math.imul(((w & (0xffffff >>> s)) << s) & 0x0f0f0f, 0x00640a01) >>> 16) & 0xff;
+    i += 4 - (s >>> 3);
 
     w = dv.getUint32(i, true);
     m = (~w & 0x10101000) >>> 0;
-    d = 3 - (Math.clz32((m & -m) >>> 0) >>> 3);
-    s = (3 - d) << 3;
-    x = (w & (0xffffff >>> s)) << s;
-    const o2 = (x & 0x0f) * 100 + ((x >>> 8) & 0x0f) * 10 + ((x >>> 16) & 0x0f);
-    i += d + 1;
+    s = Math.clz32((m & -m) >>> 0) & 24;
+    const o2 = (Math.imul(((w & (0xffffff >>> s)) << s) & 0x0f0f0f, 0x00640a01) >>> 16) & 0xff;
+    i += 4 - (s >>> 3);
 
     w = dv.getUint32(i, true);
     m = (~w & 0x10101000) >>> 0;
-    d = 3 - (Math.clz32((m & -m) >>> 0) >>> 3);
-    s = (3 - d) << 3;
-    x = (w & (0xffffff >>> s)) << s;
-    const o3 = (x & 0x0f) * 100 + ((x >>> 8) & 0x0f) * 10 + ((x >>> 16) & 0x0f);
-    i += d + 1;
+    s = Math.clz32((m & -m) >>> 0) & 24;
+    const o3 = (Math.imul(((w & (0xffffff >>> s)) << s) & 0x0f0f0f, 0x00640a01) >>> 16) & 0xff;
+    i += 4 - (s >>> 3);
 
     w = dv.getUint32(i, true);
     m = (~w & 0x10101000) >>> 0;
-    d = 3 - (Math.clz32((m & -m) >>> 0) >>> 3);
-    s = (3 - d) << 3;
-    x = (w & (0xffffff >>> s)) << s;
-    const o4 = (x & 0x0f) * 100 + ((x >>> 8) & 0x0f) * 10 + ((x >>> 16) & 0x0f);
-    i += d + 1;
+    s = Math.clz32((m & -m) >>> 0) & 24;
+    const o4 = (Math.imul(((w & (0xffffff >>> s)) << s) & 0x0f0f0f, 0x00640a01) >>> 16) & 0xff;
+    i += 4 - (s >>> 3);
 
     const v = ((o1 << 24) | (o2 << 16) | (o3 << 8) | o4) >>> 0;
-    if (v === 0) { if (!hasZero) { hasZero = true; distinct++; } }
-    else {
-      let z = v ^ (v >>> 16);
-      let h = Math.imul(z, 0x85ebca6b) >>> SHIFT;
-      while (true) {
-        const slot = vals[h];
-        if (slot === 0) { vals[h] = v; distinct++; break; }
-        if (slot === v) break;
-        h = (h + 1) & MASK;
-      }
-    }
+    vals[n++] = v;
+    cntLo[v & 0xffff]++;
+    cntHi[v >>> 16]++;
   }
 
+  // tail parse (rare)
   let cur = 0, oct = 0, dirty = false;
   for (; i <= len; i++) {
     const c = i < len ? buf[i] : 10;
     if (c >= 48) { oct = oct * 10 + (c - 48); }
     else if (c === 46) { cur = (cur << 8) | oct; oct = 0; dirty = true; }
-    else if (dirty) {
-      const v = ((cur << 8) | oct) >>> 0;
-      if (v === 0) { if (!hasZero) { hasZero = true; distinct++; } }
-      else {
-        let z = v ^ (v >>> 16);
-        let h = Math.imul(z, 0x85ebca6b) >>> SHIFT;
-        while (true) {
-          const slot = vals[h];
-          if (slot === 0) { vals[h] = v; distinct++; break; }
-          if (slot === v) break;
-          h = (h + 1) & MASK;
-        }
-      }
-      cur = 0; oct = 0; dirty = false;
-    }
+    else if (dirty) { const v = ((cur << 8) | oct) >>> 0; vals[n++] = v; cntLo[v & 0xffff]++; cntHi[v >>> 16]++; cur = 0; oct = 0; dirty = false; }
   }
+  const tmp = new Uint32Array(n);
+  let sum = 0;
+  for (let j = 0; j < 65536; j++) { const c = cntLo[j]; cntLo[j] = sum; sum += c; }
+  for (let j = 0; j < n; j++) { const v = vals[j]; tmp[cntLo[v & 0xffff]++] = v; }
+  sum = 0;
+  for (let j = 0; j < 65536; j++) { const c = cntHi[j]; cntHi[j] = sum; sum += c; }
+  for (let j = 0; j < n; j++) { const v = tmp[j]; vals[cntHi[v >>> 16]++] = v; }
+  let distinct = n > 0 ? 1 : 0;
+  for (let j = 1; j < n; j++) if (vals[j] !== vals[j - 1]) distinct++;
   return distinct;
 }
 
@@ -247,6 +230,6 @@ closeSync(fd);
 
 const dv = new DataView(data.buffer, data.byteOffset, size);
 let res = shouldUseRadix(data, dv, size) ? countSlabRadix(data, dv, size) : -1;
-if (res < 0) res = countHash(data, dv, size);
+if (res < 0) res = countSort(data, dv, size);
 
 writeFileSync('/output/' + name.slice(0, -3) + '.out', res + '\n');
